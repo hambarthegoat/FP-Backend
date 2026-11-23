@@ -1,0 +1,1039 @@
+openapi: 3.0.3
+info:
+  title: MyIF Capstone - Modul 4 Berita Acara Sprint Review (Tim 4-A)
+  version: 0.1.0
+  description: |
+    Kontrak API Modul 4 (Berita Acara Sprint Review) untuk MyIF Capstone.
+    Disusun dari proposal tim 4-A bagian E3 (kontrak API), E5 (otorisasi),
+    E6 (validasi) dan E2 (model data).
+
+    Konvensi (Kamus Data Bersama):
+    - Nama field snake_case berbahasa Indonesia.
+    - Waktu dalam format RFC 3339 (date-time).
+    - Galat selalu berbentuk { "error": { "kode", "pesan", "detail" } }.
+    - Daftar memakai paginasi: query halaman dan per_halaman, respons memuat total.
+    - Token JWT dikirim di header Authorization: Bearer <token>.
+
+    Aturan penting:
+    - Setiap sprint review memiliki tepat satu berita acara. Berita acara berstatus
+      draf dibuat otomatis saat sprint review dicatat.
+    - Persetujuan berita acara dilakukan oleh mitra; dosen pembimbing memberi umpan balik.
+    - Asdos tidak memiliki akun; asdos hanya dicatat di kehadiran sebagai wakil
+      pembimbing atau mitra (field mewakili).
+servers:
+  - url: http://localhost:8107
+    description: Backend tim 4-A (APP_PORT = 8100 + 7)
+  - url: http://localhost:4010
+    description: Mock Prism (npx @stoplight/prism-cli mock openapi.yaml)
+security:
+  - bearerAuth: []
+tags:
+  - name: Sistem
+  - name: Autentikasi
+  - name: Kelompok
+  - name: Sprint Review
+  - name: Berita Acara
+  - name: Tindak Lanjut
+  - name: Rekap
+  - name: Notifikasi
+
+paths:
+  /healthz:
+    get:
+      tags: [Sistem]
+      summary: Pemeriksaan kesehatan (database dan pekerja latar)
+      operationId: periksaKesehatan
+      security: []
+      responses:
+        '200':
+          description: Layanan sehat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Kesehatan' }
+              example: { status: ok, database: ok, pekerja: ok }
+        '503':
+          description: Database atau pekerja latar bermasalah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Kesehatan' }
+              example: { status: gagal, database: gagal, pekerja: ok }
+
+  /api/v1/auth/login:
+    post:
+      tags: [Autentikasi]
+      summary: Login dengan email dan kata sandi
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { email: rina.mahasiswa@contoh.ac.id, kata_sandi: rahasia123 }
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '401':
+          description: Email atau kata sandi salah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: KREDENSIAL_SALAH, pesan: Email atau kata sandi salah, detail: null }
+        '422': { $ref: '#/components/responses/ValidasiGagal' }
+        '429':
+          description: Terlalu banyak percobaan login
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: TERLALU_BANYAK_PERCOBAAN, pesan: 'Terlalu banyak percobaan, coba lagi nanti', detail: null }
+
+  /api/v1/kelompok/impor:
+    post:
+      tags: [Kelompok]
+      summary: Impor kelompok, pembimbing, mitra, dan anggota dari CSV (koordinator)
+      operationId: imporKelompok
+      description: |
+        Dua berkas CSV:
+        - berkas_kelompok: kode_kelompok,nama,pembimbing,kode_proyek,nama_proyek,mitra_perusahaan,mentor_industri,email_mitra
+        - berkas_anggota: kode_kelompok,nrp,nama
+        Seluruh impor berjalan dalam satu transaksi per berkas; baris yang gagal dilaporkan.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [berkas_kelompok, berkas_anggota]
+              properties:
+                berkas_kelompok: { type: string, format: binary }
+                berkas_anggota: { type: string, format: binary }
+      responses:
+        '201':
+          description: Impor diproses
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HasilImpor' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '422':
+          description: Format CSV salah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error:
+                  kode: FORMAT_CSV_SALAH
+                  pesan: Kolom wajib tidak ditemukan
+                  detail: [{ field: berkas_anggota, pesan: kolom nrp tidak ada }]
+
+  /api/v1/kelompok:
+    get:
+      tags: [Kelompok]
+      summary: Daftar kelompok sesuai peran (mahasiswa sendiri, dosen bimbingan, mitra proyek, koordinator semua)
+      operationId: daftarKelompok
+      parameters:
+        - $ref: '#/components/parameters/Halaman'
+        - $ref: '#/components/parameters/PerHalaman'
+        - name: cari
+          in: query
+          schema: { type: string }
+          description: Cari berdasarkan kode atau nama kelompok
+      responses:
+        '200':
+          description: Daftar kelompok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, halaman, per_halaman, total]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Kelompok' }
+                  halaman: { type: integer, example: 1 }
+                  per_halaman: { type: integer, example: 20 }
+                  total: { type: integer, example: 1 }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+
+  /api/v1/kelompok/{kode}/sprint-review:
+    parameters:
+      - $ref: '#/components/parameters/KodeKelompok'
+    get:
+      tags: [Sprint Review]
+      summary: Daftar sprint review satu kelompok, beserta id dan status berita acaranya
+      operationId: daftarSprintReview
+      responses:
+        '200':
+          description: Daftar sprint review terurut menurut nomor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/SprintReview' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+    post:
+      tags: [Sprint Review]
+      summary: Catat sprint review baru (anggota kelompok atau koordinator)
+      operationId: catatSprintReview
+      description: Nomor harus berurutan tanpa celah (nomor terakhir + 1). Berita acara draf dibuat otomatis.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SprintReviewBaru' }
+      responses:
+        '201':
+          description: Sprint review tercatat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SprintReview' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Nomor sprint review sudah ada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: REVIEW_SUDAH_ADA, pesan: Sprint review nomor 2 sudah tercatat, detail: null }
+        '422':
+          description: Nomor tidak berurutan atau isian tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                nomorTidakBerurutan:
+                  value:
+                    error:
+                      kode: NOMOR_TIDAK_BERURUTAN
+                      pesan: Nomor berikutnya seharusnya 2
+                      detail: [{ field: nomor, pesan: harus 2 }]
+                validasiGagal:
+                  value:
+                    error:
+                      kode: VALIDASI_GAGAL
+                      pesan: Isian tidak valid
+                      detail: [{ field: selesai, pesan: harus setelah waktu mulai }]
+
+  /api/v1/berita-acara/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    get:
+      tags: [Berita Acara]
+      summary: Detail berita acara (sesuai kepemilikan)
+      operationId: detailBeritaAcara
+      responses:
+        '200':
+          description: Detail berita acara
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+    put:
+      tags: [Berita Acara]
+      summary: Simpan draf berita acara (anggota kelompok, kunci optimistis)
+      operationId: simpanDraf
+      description: |
+        Hanya bila status draf. draft_version wajib sama dengan nilai terbaru di server;
+        bila berbeda, server menjawab 409 DRAF_BERUBAH dan draf tidak berubah.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SimpanDrafRequest' }
+      responses:
+        '200':
+          description: Draf tersimpan; draft_version bertambah 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Draf sudah diubah orang lain, atau berita acara terkunci
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                drafBerubah:
+                  value:
+                    error: { kode: DRAF_BERUBAH, pesan: Draf sudah diubah anggota lain, detail: { draft_version_terbaru: 4 } }
+                baTerkunci:
+                  value:
+                    error: { kode: BA_TERKUNCI, pesan: Berita acara sudah diajukan dan tidak dapat diubah, detail: null }
+        '422': { $ref: '#/components/responses/ValidasiGagal' }
+
+  /api/v1/berita-acara/{id}/tindak-lanjut:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    post:
+      tags: [Tindak Lanjut]
+      summary: Tambah tindak lanjut (anggota kelompok)
+      operationId: tambahTindakLanjut
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TindakLanjutBaru' }
+      responses:
+        '201':
+          description: Tindak lanjut tercatat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TindakLanjut' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Berita acara terkunci
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: BA_TERKUNCI, pesan: Berita acara sudah diajukan dan tidak dapat diubah, detail: null }
+        '422': { $ref: '#/components/responses/ValidasiGagal' }
+
+  /api/v1/tindak-lanjut/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Tindak Lanjut]
+      summary: Perbarui atau tinjau status tindak lanjut (anggota kelompok)
+      operationId: perbaruiTindakLanjut
+      description: Dipakai juga untuk meninjau tindak lanjut terbuka dari review sebelumnya. Bila tetap terbuka, catatan_status wajib diisi.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PerbaruiTindakLanjut' }
+      responses:
+        '200':
+          description: Tindak lanjut diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TindakLanjut' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '422': { $ref: '#/components/responses/ValidasiGagal' }
+
+  /api/v1/berita-acara/{id}/ajukan:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    post:
+      tags: [Berita Acara]
+      summary: Ajukan berita acara ke mitra (anggota kelompok)
+      operationId: ajukanBeritaAcara
+      description: |
+        Syarat: waktu mulai review sudah lewat; ringkasan_capaian minimal 50 karakter;
+        rencana_sprint_berikutnya minimal 20 karakter; kehadiran seluruh anggota tercatat
+        (tidak hadir wajib berketerangan); dosen pembimbing dan mitra tercatat hadir
+        (langsung atau diwakili asdos); seluruh tindak lanjut terbuka review sebelumnya sudah ditinjau.
+        Isi berita acara diarsipkan sebagai versi baru.
+      responses:
+        '200':
+          description: Berita acara diajukan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Status tidak mengizinkan pengajuan, atau tindak lanjut belum ditinjau
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                transisiTidakSah:
+                  value:
+                    error: { kode: TRANSISI_TIDAK_SAH, pesan: Berita acara berstatus diajukan tidak dapat diajukan lagi, detail: null }
+                tindakLanjutBelumDitinjau:
+                  value:
+                    error:
+                      kode: TINDAK_LANJUT_BELUM_DITINJAU
+                      pesan: Masih ada tindak lanjut review sebelumnya yang belum ditinjau
+                      detail: { tindak_lanjut_id: [9b1f8f5e-0c55-4a7e-8f5b-2a1d6f0f1a01] }
+        '422':
+          description: Review belum berlangsung atau isi belum lengkap
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                reviewBelumBerlangsung:
+                  value:
+                    error: { kode: REVIEW_BELUM_BERLANGSUNG, pesan: Sprint review belum dimulai, detail: null }
+                validasiGagal:
+                  value:
+                    error:
+                      kode: VALIDASI_GAGAL
+                      pesan: Berita acara belum lengkap
+                      detail:
+                        - { field: ringkasan_capaian, pesan: minimal 50 karakter }
+                        - { field: kehadiran, pesan: kehadiran mitra belum tercatat }
+
+  /api/v1/berita-acara/{id}/umpan-balik:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    post:
+      tags: [Berita Acara]
+      summary: Tambah umpan balik (dosen pembimbing atau mitra)
+      operationId: tambahUmpanBalik
+      description: Disimpan ke umpan_balik_pembimbing bila pemanggil dosen, atau umpan_balik_mitra bila pemanggil mitra. Hanya untuk status diajukan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [umpan_balik]
+              properties:
+                umpan_balik: { type: string, minLength: 1, example: 'Fitur rekap sudah sesuai, tambahkan filter per pembimbing.' }
+      responses:
+        '200':
+          description: Umpan balik tersimpan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Berita acara tidak berstatus diajukan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: TRANSISI_TIDAK_SAH, pesan: Umpan balik hanya untuk berita acara berstatus diajukan, detail: null }
+        '422': { $ref: '#/components/responses/ValidasiGagal' }
+
+  /api/v1/berita-acara/{id}/keputusan:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    post:
+      tags: [Berita Acara]
+      summary: Setujui atau minta revisi (mitra proyek)
+      operationId: putuskanBeritaAcara
+      description: |
+        setujui: status menjadi disetujui, isi terkunci, sidik SHA-256 dihitung.
+        minta_revisi: catatan wajib; status menjadi draf dengan versi + 1.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeputusanRequest' }
+      responses:
+        '200':
+          description: Keputusan tercatat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Berita acara tidak berstatus diajukan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: TRANSISI_TIDAK_SAH, pesan: Keputusan hanya untuk berita acara berstatus diajukan, detail: null }
+        '422':
+          description: Catatan revisi kosong
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error:
+                  kode: ALASAN_WAJIB
+                  pesan: Catatan wajib diisi saat meminta revisi
+                  detail: [{ field: catatan, pesan: wajib diisi }]
+
+  /api/v1/berita-acara/{id}/buka-kembali:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    post:
+      tags: [Berita Acara]
+      summary: Buka kembali berita acara yang disetujui (koordinator)
+      operationId: bukaKembali
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alasan]
+              properties:
+                alasan: { type: string, minLength: 1, example: Nama mitra pada berita acara salah tulis. }
+      responses:
+        '200':
+          description: Berita acara kembali menjadi draf dengan versi + 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+        '409':
+          description: Berita acara belum disetujui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { kode: TRANSISI_TIDAK_SAH, pesan: Hanya berita acara disetujui yang dapat dibuka kembali, detail: null }
+        '422':
+          description: Alasan kosong
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error:
+                  kode: ALASAN_WAJIB
+                  pesan: Alasan wajib diisi
+                  detail: [{ field: alasan, pesan: wajib diisi }]
+
+  /api/v1/berita-acara/{id}/versi:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    get:
+      tags: [Berita Acara]
+      summary: Arsip setiap versi yang pernah diajukan (tidak dapat diubah)
+      operationId: daftarVersi
+      responses:
+        '200':
+          description: Daftar versi, terbaru di akhir
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/VersiBeritaAcara' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+
+  /api/v1/berita-acara/{id}/riwayat:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    get:
+      tags: [Berita Acara]
+      summary: Riwayat perubahan status (hanya bertambah)
+      operationId: daftarRiwayat
+      responses:
+        '200':
+          description: Riwayat status, terlama di awal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/RiwayatStatus' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+
+  /api/v1/berita-acara/{id}/verifikasi:
+    parameters:
+      - $ref: '#/components/parameters/IdBeritaAcara'
+    get:
+      tags: [Berita Acara]
+      summary: Periksa sidik SHA-256 berita acara yang disetujui
+      operationId: verifikasiBeritaAcara
+      responses:
+        '200':
+          description: Hasil pemeriksaan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HasilVerifikasi' }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/TidakDitemukan' }
+
+  /api/v1/rekap:
+    get:
+      tags: [Rekap]
+      summary: Rekap kepatuhan per kelompok (koordinator semua kelompok, dosen kelompok bimbingannya)
+      operationId: rekap
+      parameters:
+        - $ref: '#/components/parameters/Halaman'
+        - $ref: '#/components/parameters/PerHalaman'
+        - $ref: '#/components/parameters/FilterPembimbing'
+        - $ref: '#/components/parameters/FilterKondisi'
+      responses:
+        '200':
+          description: Rekap
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, halaman, per_halaman, total]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/RekapKelompok' }
+                  halaman: { type: integer, example: 1 }
+                  per_halaman: { type: integer, example: 20 }
+                  total: { type: integer, example: 30 }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+
+  /api/v1/rekap/ekspor:
+    get:
+      tags: [Rekap]
+      summary: Ekspor rekap ke CSV (filter sama dengan GET /api/v1/rekap)
+      operationId: eksporRekap
+      parameters:
+        - $ref: '#/components/parameters/FilterPembimbing'
+        - $ref: '#/components/parameters/FilterKondisi'
+      responses:
+        '200':
+          description: Berkas CSV
+          content:
+            text/csv:
+              schema: { type: string }
+              example: |
+                kode_kelompok,nama,pembimbing,review_terlaksana,target_review,ba_belum_diajukan,ba_belum_disetujui,tindak_lanjut_terlambat
+                K01,Tim Alfa,DSN01,3,6,1,0,2
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+
+  /api/v1/notifikasi:
+    get:
+      tags: [Notifikasi]
+      summary: Notifikasi pengingat milik pengguna yang login
+      operationId: daftarNotifikasi
+      parameters:
+        - $ref: '#/components/parameters/Halaman'
+        - $ref: '#/components/parameters/PerHalaman'
+      responses:
+        '200':
+          description: Daftar notifikasi, terbaru di awal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, halaman, per_halaman, total]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Notifikasi' }
+                  halaman: { type: integer, example: 1 }
+                  per_halaman: { type: integer, example: 20 }
+                  total: { type: integer, example: 1 }
+        '401': { $ref: '#/components/responses/TidakTerautentikasi' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Halaman:
+      name: halaman
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerHalaman:
+      name: per_halaman
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    KodeKelompok:
+      name: kode
+      in: path
+      required: true
+      schema: { type: string, example: K01 }
+    IdBeritaAcara:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    FilterPembimbing:
+      name: pembimbing
+      in: query
+      description: kode_dosen pembimbing (koordinator saja; dosen otomatis dibatasi ke bimbingannya)
+      schema: { type: string, example: DSN01 }
+    FilterKondisi:
+      name: kondisi
+      in: query
+      description: Saring kelompok yang memiliki kondisi tertentu
+      schema:
+        type: string
+        enum: [belum_diajukan, belum_disetujui, tindak_lanjut_terlambat, review_kurang]
+
+  responses:
+    TidakTerautentikasi:
+      description: Belum login atau token tidak valid/kedaluwarsa
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            error: { kode: TIDAK_TERAUTENTIKASI, pesan: 'Sesi berakhir, silakan masuk lagi', detail: null }
+    Dilarang:
+      description: Peran atau kepemilikan data tidak sesuai
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            error: { kode: DILARANG, pesan: Anda tidak berhak mengakses data ini, detail: null }
+    TidakDitemukan:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            error: { kode: TIDAK_DITEMUKAN, pesan: Data tidak ditemukan, detail: null }
+    ValidasiGagal:
+      description: Isian melanggar aturan validasi; detail menyebut field yang bermasalah
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            error:
+              kode: VALIDASI_GAGAL
+              pesan: Isian tidak valid
+              detail: [{ field: ringkasan_capaian, pesan: minimal 50 karakter }]
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [kode, pesan]
+          properties:
+            kode: { type: string, example: VALIDASI_GAGAL }
+            pesan: { type: string, example: Isian tidak valid }
+            detail:
+              nullable: true
+              description: Untuk 422 berupa daftar { field, pesan }; untuk kode lain boleh objek atau null
+              oneOf:
+                - type: array
+                  items: { $ref: '#/components/schemas/DetailField' }
+                - type: object
+                  additionalProperties: true
+
+    DetailField:
+      type: object
+      required: [field, pesan]
+      properties:
+        field: { type: string, example: ringkasan_capaian }
+        pesan: { type: string, example: minimal 50 karakter }
+
+    Kesehatan:
+      type: object
+      required: [status, database, pekerja]
+      properties:
+        status: { type: string, enum: [ok, gagal] }
+        database: { type: string, enum: [ok, gagal] }
+        pekerja: { type: string, enum: [ok, gagal] }
+
+    Peran:
+      type: string
+      enum: [mahasiswa, dosen, mitra, koordinator]
+
+    Pengguna:
+      type: object
+      required: [id, nama, email, peran]
+      properties:
+        id: { type: string, format: uuid }
+        nama: { type: string, example: Rina Mahasiswa }
+        email: { type: string, format: email, example: rina.mahasiswa@contoh.ac.id }
+        peran: { $ref: '#/components/schemas/Peran' }
+        nrp: { type: string, nullable: true, example: '5025990001' }
+        kode_dosen: { type: string, nullable: true, example: null }
+
+    LoginRequest:
+      type: object
+      required: [email, kata_sandi]
+      properties:
+        email: { type: string, format: email }
+        kata_sandi: { type: string, minLength: 1 }
+
+    LoginResponse:
+      type: object
+      required: [token, kedaluwarsa_pada, pengguna]
+      properties:
+        token: { type: string, example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.contoh.tanda-tangan }
+        kedaluwarsa_pada: { type: string, format: date-time, example: '2026-11-24T10:00:00+07:00' }
+        pengguna: { $ref: '#/components/schemas/Pengguna' }
+
+    HasilImpor:
+      type: object
+      required: [diproses, berhasil, gagal]
+      properties:
+        diproses: { type: integer, example: 36 }
+        berhasil: { type: integer, example: 35 }
+        gagal:
+          type: array
+          items:
+            type: object
+            required: [berkas, baris, alasan]
+            properties:
+              berkas: { type: string, enum: [berkas_kelompok, berkas_anggota] }
+              baris: { type: integer, example: 12 }
+              alasan: { type: string, example: kode_kelompok K99 tidak ada }
+
+    Anggota:
+      type: object
+      required: [nrp, nama]
+      properties:
+        nrp: { type: string, example: '5025990001' }
+        nama: { type: string, example: Rina Mahasiswa }
+
+    Kelompok:
+      type: object
+      required: [kode_kelompok, nama, kode_proyek, nama_proyek, pembimbing, anggota]
+      properties:
+        kode_kelompok: { type: string, example: K01 }
+        nama: { type: string, example: Tim Alfa }
+        kode_proyek: { type: string, example: P01 }
+        nama_proyek: { type: string, example: Sistem Antrean Klinik }
+        mitra_perusahaan: { type: string, nullable: true, example: PT Contoh Sehat }
+        mentor_industri: { type: string, nullable: true, example: Budi Mentor }
+        pembimbing:
+          type: object
+          required: [kode_dosen, nama]
+          properties:
+            kode_dosen: { type: string, example: DSN01 }
+            nama: { type: string, example: Dosen Contoh }
+        mitra:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            nama: { type: string, example: Budi Mentor }
+        anggota:
+          type: array
+          items: { $ref: '#/components/schemas/Anggota' }
+
+    StatusBeritaAcara:
+      type: string
+      enum: [draf, diajukan, disetujui, perlu_revisi]
+
+    SprintReviewBaru:
+      type: object
+      required: [nomor, mulai, selesai, tempat_atau_tautan]
+      properties:
+        nomor: { type: integer, minimum: 1, example: 1 }
+        mulai: { type: string, format: date-time, example: '2026-12-01T09:00:00+07:00' }
+        selesai: { type: string, format: date-time, example: '2026-12-01T10:00:00+07:00' }
+        tempat_atau_tautan: { type: string, example: https://meet.google.com/abc-defg-hij }
+
+    SprintReview:
+      allOf:
+        - $ref: '#/components/schemas/SprintReviewBaru'
+        - type: object
+          required: [id, kode_kelompok, berita_acara_id, status_berita_acara]
+          properties:
+            id: { type: string, format: uuid }
+            kode_kelompok: { type: string, example: K01 }
+            berita_acara_id: { type: string, format: uuid }
+            status_berita_acara: { $ref: '#/components/schemas/StatusBeritaAcara' }
+
+    ProgresAnggota:
+      type: object
+      required: [nrp, task_selesai, task_rencana]
+      properties:
+        nrp: { type: string, example: '5025990001' }
+        nama: { type: string, readOnly: true, example: Rina Mahasiswa }
+        task_selesai: { type: string, example: Halaman login dan integrasi API autentikasi }
+        task_rencana: { type: string, example: Halaman rekap koordinator }
+
+    Kehadiran:
+      type: object
+      required: [tipe_peserta, nama_peserta, hadir]
+      properties:
+        tipe_peserta: { type: string, enum: [anggota, pembimbing, mitra, asdos, tamu] }
+        peserta_identitas: { type: string, nullable: true, description: 'nrp untuk anggota, kode_dosen untuk pembimbing, email untuk mitra', example: '5025990001' }
+        nama_peserta: { type: string, example: Rina Mahasiswa }
+        mewakili:
+          type: string
+          nullable: true
+          enum: [pembimbing, mitra, null]
+          description: Diisi bila tipe_peserta asdos
+        hadir: { type: boolean, example: true }
+        keterangan: { type: string, nullable: true, description: Wajib bila hadir false, example: null }
+
+    TindakLanjutBaru:
+      type: object
+      required: [deskripsi, penanggung_jawab_nrp, tenggat]
+      properties:
+        deskripsi: { type: string, example: Perbaiki validasi formulir kehadiran }
+        penanggung_jawab_nrp: { type: string, description: Harus anggota kelompok, example: '5025990001' }
+        tenggat: { type: string, format: date, description: Tidak boleh sebelum tanggal review, example: '2026-12-10' }
+
+    PerbaruiTindakLanjut:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [terbuka, selesai, dibatalkan] }
+        catatan_status: { type: string, nullable: true, description: Wajib bila tetap terbuka saat ditinjau, example: Menunggu data dari mitra }
+        ditinjau_pada_review_id: { type: string, format: uuid, nullable: true, description: Sprint review tempat tindak lanjut ini ditinjau }
+
+    TindakLanjut:
+      allOf:
+        - $ref: '#/components/schemas/TindakLanjutBaru'
+        - type: object
+          required: [id, status]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [terbuka, selesai, dibatalkan] }
+            catatan_status: { type: string, nullable: true }
+            ditinjau_pada_review_id: { type: string, format: uuid, nullable: true }
+            terlambat: { type: boolean, description: true bila terbuka dan tenggat sudah lewat }
+
+    IsiBeritaAcara:
+      type: object
+      properties:
+        agenda: { type: string, example: Demo fitur login dan rencana sprint 2 }
+        ringkasan_capaian: { type: string, example: 'Login, impor CSV, dan pencatatan sprint review sudah berjalan di lingkungan uji.' }
+        kendala: { type: string, example: Akses server deploy kampus belum diberikan. }
+        demo_yang_diperlihatkan: { type: string, example: Alur login sampai simpan draf }
+        tautan_bukti: { type: string, example: https://github.com/hambarthegoat/FP-Backend/releases/tag/sprint-1 }
+        keputusan: { type: string, example: Lanjut ke fitur rekap }
+        rencana_sprint_berikutnya: { type: string, example: Rekap koordinator dan notifikasi }
+        notulis_nrp: { type: string, nullable: true, example: '5025990001' }
+        progres_anggota:
+          type: array
+          items: { $ref: '#/components/schemas/ProgresAnggota' }
+        kehadiran:
+          type: array
+          items: { $ref: '#/components/schemas/Kehadiran' }
+
+    SimpanDrafRequest:
+      allOf:
+        - type: object
+          required: [draft_version]
+          properties:
+            draft_version: { type: integer, minimum: 1, example: 3 }
+        - $ref: '#/components/schemas/IsiBeritaAcara'
+
+    BeritaAcara:
+      allOf:
+        - $ref: '#/components/schemas/IsiBeritaAcara'
+        - type: object
+          required: [id, sprint_review, status, versi, draft_version]
+          properties:
+            id: { type: string, format: uuid }
+            sprint_review:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                kode_kelompok: { type: string, example: K01 }
+                nomor: { type: integer, example: 1 }
+                mulai: { type: string, format: date-time }
+                selesai: { type: string, format: date-time }
+            identitas:
+              type: object
+              description: Identitas kelompok sesuai templat (Nama Proyek, Nama Tim, Mitra Perusahaan, Mentor Industri)
+              properties:
+                nama_proyek: { type: string, example: Sistem Antrean Klinik }
+                nama_tim: { type: string, example: Tim Alfa }
+                mitra_perusahaan: { type: string, nullable: true, example: PT Contoh Sehat }
+                mentor_industri: { type: string, nullable: true, example: Budi Mentor }
+            status: { $ref: '#/components/schemas/StatusBeritaAcara' }
+            versi: { type: integer, example: 1 }
+            draft_version: { type: integer, example: 3 }
+            umpan_balik_pembimbing: { type: string, example: '' }
+            umpan_balik_mitra: { type: string, example: '' }
+            disetujui_oleh: { type: string, format: uuid, nullable: true, description: id pengguna mitra }
+            disetujui_pada: { type: string, format: date-time, nullable: true }
+            tindak_lanjut:
+              type: array
+              description: Tindak lanjut yang dibuat pada review ini
+              items: { $ref: '#/components/schemas/TindakLanjut' }
+            tindak_lanjut_perlu_ditinjau:
+              type: array
+              description: Tindak lanjut terbuka dari review sebelumnya yang wajib ditinjau sebelum pengajuan
+              items: { $ref: '#/components/schemas/TindakLanjut' }
+            diperbarui_pada: { type: string, format: date-time }
+
+    KeputusanRequest:
+      type: object
+      required: [keputusan]
+      properties:
+        keputusan: { type: string, enum: [setujui, minta_revisi], example: minta_revisi }
+        catatan: { type: string, nullable: true, description: Wajib bila keputusan minta_revisi, example: Lengkapi kendala tiap anggota. }
+
+    VersiBeritaAcara:
+      type: object
+      required: [versi, diajukan_oleh, diajukan_pada, isi]
+      properties:
+        versi: { type: integer, example: 1 }
+        diajukan_oleh: { type: string, format: uuid }
+        diajukan_pada: { type: string, format: date-time }
+        isi: { $ref: '#/components/schemas/IsiBeritaAcara' }
+
+    RiwayatStatus:
+      type: object
+      required: [waktu, oleh, ke_status]
+      properties:
+        waktu: { type: string, format: date-time }
+        oleh:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            nama: { type: string, example: Budi Mentor }
+            peran: { $ref: '#/components/schemas/Peran' }
+        dari_status: { allOf: [{ $ref: '#/components/schemas/StatusBeritaAcara' }], nullable: true }
+        ke_status: { $ref: '#/components/schemas/StatusBeritaAcara' }
+        alasan: { type: string, nullable: true, example: Mohon lengkapi kendala tiap anggota. }
+
+    HasilVerifikasi:
+      type: object
+      required: [disetujui, utuh]
+      properties:
+        disetujui: { type: boolean, description: false bila berita acara belum pernah disetujui }
+        sha256_tersimpan: { type: string, nullable: true, example: 3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b }
+        sha256_sekarang: { type: string, nullable: true, example: 3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b }
+        utuh: { type: boolean, nullable: true, description: true bila isi tidak berubah sejak disetujui }
+
+    RekapKelompok:
+      type: object
+      required: [kode_kelompok, nama, pembimbing, review_terlaksana, target_review, ba_belum_diajukan, ba_belum_disetujui, tindak_lanjut_terlambat]
+      properties:
+        kode_kelompok: { type: string, example: K01 }
+        nama: { type: string, example: Tim Alfa }
+        pembimbing: { type: string, description: kode_dosen, example: DSN01 }
+        review_terlaksana: { type: integer, example: 3 }
+        target_review: { type: integer, description: Sprint review yang dicatat per semester, example: 6 }
+        ba_belum_diajukan: { type: integer, example: 1 }
+        ba_belum_disetujui: { type: integer, example: 0 }
+        tindak_lanjut_terlambat: { type: integer, example: 2 }
+
+    Notifikasi:
+      type: object
+      required: [id, tipe, pesan, kode_kelompok, sudah_dibaca, dibuat_pada]
+      properties:
+        id: { type: string, format: uuid }
+        tipe: { type: string, enum: [BA_BELUM_DIBUAT, BA_BELUM_DITANGGAPI, TINDAK_LANJUT_JATUH_TEMPO] }
+        pesan: { type: string, example: Berita acara sprint review 2 belum dibuat. }
+        kode_kelompok: { type: string, example: K01 }
+        sudah_dibaca: { type: boolean, example: false }
+        dibuat_pada: { type: string, format: date-time }
