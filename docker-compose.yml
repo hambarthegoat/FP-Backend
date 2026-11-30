@@ -64,6 +64,18 @@ services:
     networks: [backend, public]
     restart: unless-stopped
 
+  # ---- frontend: npm run build di frontend/, lalu docker compose --profile frontend up -d frontend ----
+  # nginx bawaan tanpa fallback ke index.html; frontend memakai createHashRouter.
+  frontend:
+    profiles: [frontend]
+    image: nginx:1.27-alpine
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html:ro
+    ports:
+      - "${FE_PORT:-3107}:80"
+    networks: [public]
+    restart: unless-stopped
+
   # ---- stack tes: docker compose --profile test run --rm test ----
   db-test:
     profiles: [test]

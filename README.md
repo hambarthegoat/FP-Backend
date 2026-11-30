@@ -86,4 +86,5 @@ internal/clock    abstraksi waktu (FakeClock untuk tes)
 internal/token    JWT HS256
 migrations/       skrip SQL berurutan
 seed/             CSV seed fiktif
+frontend/         antarmuka web React + TypeScript (lihat frontend/README.md)
 ```
