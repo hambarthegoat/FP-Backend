@@ -1,0 +1,111 @@
+# Seluruh layanan berjalan di dalam Docker.
+# - db hanya ada di jaringan internal "backend" (tanpa port ke host, tanpa akses internet).
+# - app adalah satu-satunya layanan yang membuka port ke host.
+# - Stack tes (profil "test") memakai database terpisah di tmpfs, tidak menyentuh data dev.
+
+name: fp-backend
+
+x-db-url: &db-url postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?isi POSTGRES_DB di .env}
+      POSTGRES_USER: ${POSTGRES_USER:?isi POSTGRES_USER di .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+    restart: unless-stopped
+
+  seed:
+    build: .
+    image: fp-backend:dev
+    entrypoint: ["/app/seed"]
+    environment:
+      DATABASE_URL: *db-url
+      IMPOR_KATA_SANDI_AWAL: ${IMPOR_KATA_SANDI_AWAL:?isi IMPOR_KATA_SANDI_AWAL di .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+    restart: "no"
+
+  app:
+    build: .
+    image: fp-backend:dev
+    environment:
+      APP_PORT: ${APP_PORT:-8107}
+      DATABASE_URL: *db-url
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di .env}
+      JWT_EXPIRY_HOURS: ${JWT_EXPIRY_HOURS:-24}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      IMPOR_KATA_SANDI_AWAL: ${IMPOR_KATA_SANDI_AWAL}
+    ports:
+      - "${APP_PORT:-8107}:${APP_PORT:-8107}"
+    depends_on:
+      db:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/server", "-healthcheck"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 20s
+    networks: [backend, public]
+    restart: unless-stopped
+
+  # ---- stack tes: docker compose --profile test run --rm test ----
+  db-test:
+    profiles: [test]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: myif_test
+      POSTGRES_USER: uji
+      POSTGRES_PASSWORD: uji-lokal-saja
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uji -d myif_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [test]
+
+  test:
+    profiles: [test]
+    image: golang:1.25-alpine
+    working_dir: /src
+    volumes:
+      - .:/src
+      - go-mod:/go/pkg/mod
+      - go-build:/root/.cache/go-build
+    environment:
+      CGO_ENABLED: "0"
+      TEST_DATABASE_URL: postgres://uji:uji-lokal-saja@db-test:5432/myif_test?sslmode=disable
+    command: ["go", "test", "-count=1", "./..."]
+    depends_on:
+      db-test:
+        condition: service_healthy
+    networks: [test, public]
+
+networks:
+  backend:
+    internal: true
+  test:
+    internal: true
+  public: {}
+
+volumes:
+  db-data:
+  go-mod:
+  go-build:
