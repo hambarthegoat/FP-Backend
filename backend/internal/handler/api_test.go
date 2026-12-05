@@ -505,22 +505,18 @@ func TestAjukanBersamaan(t *testing.T) {
 // AC-4: BA review ke-2 tidak dapat diajukan selama tindak lanjut review ke-1 belum ditinjau.
 func TestTindakLanjutBelumDitinjau(t *testing.T) {
 	e := siapkan(t)
-	ctx := context.Background()
 	mhs := e.login(emailMhs("5025990001"))
 
 	e.jam.Set(time.Date(2026, 12, 1, 10, 30, 0, 0, service.WIB))
 	r := e.catatSR(mhs, "K01", 1, time.Date(2026, 12, 1, 9, 0, 0, 0, service.WIB))
 	ba1 := r.body["berita_acara_id"].(string)
 	e.harus(e.panggil("PUT", "/api/v1/berita-acara/"+ba1, mhs, isiLengkap(1)), 200, "")
+	r = e.panggil("POST", "/api/v1/berita-acara/"+ba1+"/tindak-lanjut", mhs, map[string]any{
+		"deskripsi": "Perbaiki validasi kehadiran", "penanggung_jawab_nrp": anggotaK01[1], "tenggat": "2026-12-10",
+	})
+	e.harus(r, 201, "")
+	tlID := r.body["id"].(string)
 	e.harus(e.panggil("POST", "/api/v1/berita-acara/"+ba1+"/ajukan", mhs, nil), 200, "")
-
-	// Endpoint tindak lanjut (M4-04) dibuat minggu 3; untuk tes ini disisipkan langsung.
-	var tlID string
-	if err := e.db.QueryRowContext(ctx,
-		`INSERT INTO tindak_lanjut (berita_acara_id, deskripsi, penanggung_jawab_nrp, tenggat)
-		 VALUES ($1, 'Perbaiki validasi kehadiran', $2, '2026-12-10') RETURNING id::text`, ba1, anggotaK01[1]).Scan(&tlID); err != nil {
-		t.Fatal(err)
-	}
 
 	// Dua minggu kemudian: token lama (24 jam) sudah kedaluwarsa.
 	e.jam.Set(time.Date(2026, 12, 15, 10, 30, 0, 0, service.WIB))
@@ -544,9 +540,10 @@ func TestTindakLanjutBelumDitinjau(t *testing.T) {
 		t.Fatalf("detail harus memuat id tindak lanjut: %s", r.raw)
 	}
 
-	if _, err := e.db.ExecContext(ctx, `UPDATE tindak_lanjut SET ditinjau_pada_review_id = $1, catatan_status = 'menunggu data mitra' WHERE id = $2`, sr2, tlID); err != nil {
-		t.Fatal(err)
-	}
+	// Ditinjau pada review ke-2: tetap terbuka dengan alasan.
+	e.harus(e.panggil("PATCH", "/api/v1/tindak-lanjut/"+tlID, mhs, map[string]any{
+		"status": "terbuka", "catatan_status": "Menunggu data mitra", "ditinjau_pada_review_id": sr2,
+	}), 200, "")
 	e.harus(e.panggil("POST", ba2+"/ajukan", mhs, nil), 200, "")
 }
 

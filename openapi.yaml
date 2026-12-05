@@ -318,7 +318,10 @@ paths:
       tags: [Tindak Lanjut]
       summary: Perbarui atau tinjau status tindak lanjut (anggota kelompok)
       operationId: perbaruiTindakLanjut
-      description: Dipakai juga untuk meninjau tindak lanjut terbuka dari review sebelumnya. Bila tetap terbuka, catatan_status wajib diisi.
+      description: >-
+        Dipakai juga untuk meninjau tindak lanjut terbuka dari review sebelumnya. Bila tetap terbuka, catatan_status
+        wajib diisi. ditinjau_pada_review_id harus sprint review berikutnya (nomor lebih besar) dari kelompok yang sama.
+        Field yang tidak dikirim tidak diubah.
       requestBody:
         required: true
         content:

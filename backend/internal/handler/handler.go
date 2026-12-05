@@ -47,6 +47,9 @@ func Baru(svc *service.Service, tok *token.Issuer, log *slog.Logger) http.Handle
 	mux.Handle("PUT /api/v1/berita-acara/{id}", lindungi(h.simpanDraf, mhs))
 	mux.Handle("POST /api/v1/berita-acara/{id}/ajukan", lindungi(h.ajukan, mhs))
 
+	mux.Handle("POST /api/v1/berita-acara/{id}/tindak-lanjut", lindungi(h.tambahTindakLanjut, mhs))
+	mux.Handle("PATCH /api/v1/tindak-lanjut/{id}", lindungi(h.perbaruiTindakLanjut, mhs))
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		apperr.Tulis(w, apperr.Baru(http.StatusNotFound, "TIDAK_DITEMUKAN", "Endpoint tidak ditemukan", nil))
 	})
