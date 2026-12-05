@@ -25,7 +25,7 @@ services:
     restart: unless-stopped
 
   seed:
-    build: .
+    build: ./backend
     image: fp-backend:dev
     entrypoint: ["/app/seed"]
     environment:
@@ -38,7 +38,7 @@ services:
     restart: "no"
 
   app:
-    build: .
+    build: ./backend
     image: fp-backend:dev
     environment:
       APP_PORT: ${APP_PORT:-8107}
@@ -98,7 +98,7 @@ services:
     image: golang:1.25-alpine
     working_dir: /src
     volumes:
-      - .:/src
+      - ./backend:/src
       - go-mod:/go/pkg/mod
       - go-build:/root/.cache/go-build
     environment:

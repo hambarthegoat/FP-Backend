@@ -28,7 +28,7 @@ docker compose up --build -d --wait
 - API: <http://localhost:8107> (ubah lewat `APP_PORT`).
 - Database hanya ada di jaringan Docker internal `backend`, tidak membuka port ke host.
 - Urutan start: `db` sehat → `seed` (migrasi + data fiktif, lalu keluar) → `app`.
-- Migrasi (`migrations/*.sql`) juga dijalankan otomatis oleh `app` saat start; aman dijalankan berulang.
+- Migrasi (`backend/migrations/*.sql`) juga dijalankan otomatis oleh `app` saat start; aman dijalankan berulang.
 
 Menghentikan dan menghapus data:
 
@@ -74,17 +74,24 @@ Tiap berkas diproses dalam satu transaksi; baris yang gagal dilaporkan di `gagal
 
 ## Struktur
 
+Monorepo: backend di `backend/`, frontend di `frontend/`. Berkas bersama (`docker-compose.yml`, `.env.example`,
+`openapi.yaml`, `AI-LOG.md`) ada di akar repositori. Semua perintah `docker compose` dijalankan dari akar.
+
 ```
-cmd/server        entry point, graceful shutdown, -healthcheck untuk Docker
-cmd/seed          migrasi + data seed fiktif
-internal/config   pemuat env
-internal/handler  HTTP handler & router
-internal/middleware  request_id, log JSON, JWT, peran, pemulihan panic
-internal/service  aturan bisnis, mesin status, transaksi
-internal/repository  query SQL berparameter, transaksi, migrasi
-internal/clock    abstraksi waktu (FakeClock untuk tes)
-internal/token    JWT HS256
-migrations/       skrip SQL berurutan
-seed/             CSV seed fiktif
-frontend/         antarmuka web React + TypeScript (lihat frontend/README.md)
+backend/
+  cmd/server           entry point, graceful shutdown, -healthcheck untuk Docker
+  cmd/seed             migrasi + data seed fiktif
+  internal/config      pemuat env
+  internal/handler     HTTP handler & router
+  internal/middleware  request_id, log JSON, JWT, peran, pemulihan panic
+  internal/service     aturan bisnis, mesin status, transaksi
+  internal/repository  query SQL berparameter, transaksi, migrasi
+  internal/clock       abstraksi waktu (FakeClock untuk tes)
+  internal/token       JWT HS256
+  migrations/          skrip SQL berurutan
+  seed/                CSV seed fiktif
+  Dockerfile, go.mod
+frontend/              antarmuka web React + TypeScript (lihat frontend/README.md)
+openapi.yaml           kontrak API (dipakai backend & frontend)
+docker-compose.yml     db, seed, app, frontend, dan stack tes
 ```
